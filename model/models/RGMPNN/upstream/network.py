@@ -69,6 +69,8 @@ class GATEConv(MessagePassing):
 
 
 class RGNN(torch.nn.Module):
+    # Serialized networks created before the layer-loop fix keep their original forward pass.
+    use_all_atom_layers = False
 
     def __init__(self, in_channels, channels,
                  out_channels, edge_dim,
@@ -84,6 +86,7 @@ class RGNN(torch.nn.Module):
         self.num_passing_rg = num_passing_rg
         self.num_passing_mol = num_passing_mol
         self.dropout = dropout
+        self.use_all_atom_layers = True
 
         self.lin1 = Linear(in_channels, channels)
 
@@ -154,17 +157,17 @@ class RGNN(torch.nn.Module):
 
         # atom-level
         x = F.leaky_relu_(self.lin1(x))
-        res0 = F.leaky_relu_(self.atom_res_lins[0](x))
+        previous_x = x
         m = F.elu_(self.atom_convs[0](x, edge_index, edge_attr))
         m = F.dropout(m, p=self.dropout, training=self.training)
         x = (F.leaky_relu_(self.atom_lins[0](x)) + m).relu_()
 
-        for conv, lin, res_lin in zip(self.atom_convs[1:], self.atom_lins[1:], self.atom_res_lins[1:]):
-            res = F.leaky_relu_(res_lin(x) )
-            m = F.elu_(conv(x, edge_index))
+        layer_count = len(self.atom_convs) if self.use_all_atom_layers else len(self.atom_res_lins)
+        for index in range(1, layer_count):
+            residual = F.leaky_relu_(self.atom_res_lins[index - 1](previous_x))
+            m = F.elu_(self.atom_convs[index](x, edge_index))
             m = F.dropout(m, p=self.dropout, training=self.training)
-            x = (F.leaky_relu_(lin(x)) + m + res0).relu_()
-            res0 = res
+            previous_x, x = x, (F.leaky_relu_(self.atom_lins[index](x)) + m + residual).relu_()
 
         # atom-RG
         pool_index = data.pool_index

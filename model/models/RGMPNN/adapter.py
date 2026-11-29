@@ -7,7 +7,8 @@ from sklearn.utils.validation import check_is_fitted
 
 
 class RGMPNNRegressor(RegressorMixin, BaseEstimator):
-    # Defaults for artifacts saved before scheduler settings were introduced.
+    # Preserve feature dimensions and settings for older serialized estimators.
+    use_stereochemistry = False
     cosine_scheduler = False
     cosine_start_epoch = 0
     cosine_min_lr = 0.00001
@@ -17,6 +18,7 @@ class RGMPNNRegressor(RegressorMixin, BaseEstimator):
         hidden_channels=128, dropout=0.1, random_state=67,
         device="cpu", smiles_col="std_smiles",
         cosine_scheduler=True, cosine_start_epoch=0, cosine_min_lr=0.00001,
+        use_stereochemistry=True,
     ):
         self.epochs = epochs
         self.batch_size = batch_size
@@ -29,6 +31,7 @@ class RGMPNNRegressor(RegressorMixin, BaseEstimator):
         self.cosine_scheduler = cosine_scheduler
         self.cosine_start_epoch = cosine_start_epoch
         self.cosine_min_lr = cosine_min_lr
+        self.use_stereochemistry = use_stereochemistry
 
     def _graphs(self, X):
         from .graphs import smiles_to_graphs
@@ -42,7 +45,13 @@ class RGMPNNRegressor(RegressorMixin, BaseEstimator):
             smiles = smiles[:, 0]
         if smiles.ndim != 1:
             raise ValueError("RG-MPNN expects a one-dimensional sequence of SMILES")
-        return [smiles_to_graphs(value, i) for i, value in enumerate(smiles)]
+        return [
+            smiles_to_graphs(
+                value, i,
+                use_stereochemistry=self.use_stereochemistry,
+            )
+            for i, value in enumerate(smiles)
+        ]
 
     def fit(self, X, y, *, validation_data=None, on_validation=None):
         import torch
@@ -76,6 +85,9 @@ class RGMPNNRegressor(RegressorMixin, BaseEstimator):
 
         validation_graphs = None
         validation_history = []
+        best_state = None
+        best_epoch = None
+        best_validation_rmse = None
         if validation_data is not None:
             X_val, y_val = validation_data
             y_val = np.asarray(y_val, dtype=float)
@@ -137,14 +149,25 @@ class RGMPNNRegressor(RegressorMixin, BaseEstimator):
                     predictions = self._predict_graphs(model, validation_graphs, device)
                     metrics = regression_metrics(y_val, predictions * scale + mean)
                     validation_history.append(metrics)
+                    if best_validation_rmse is None or metrics["rmse"] < best_validation_rmse:
+                        best_validation_rmse = metrics["rmse"]
+                        best_epoch = epoch
+                        best_state = {
+                            name: value.detach().to(device="cpu", copy=True)
+                            for name, value in model.state_dict().items()
+                        }
                     if on_validation is not None:
                         on_validation(epoch, metrics.copy())
 
-        # Store CPU weights in joblib artifacts, including after CUDA training.
-        self.model_ = model.cpu().eval()
+        model.cpu()
+        if best_state is not None:
+            model.load_state_dict(best_state)
+        self.model_ = model.eval()
         self.target_mean_ = mean
         self.target_scale_ = scale
         self.validation_history_ = validation_history
+        self.best_epoch_ = best_epoch
+        self.best_validation_rmse_ = best_validation_rmse
         return self
 
     def predict(self, X):
