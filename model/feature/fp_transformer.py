@@ -11,6 +11,7 @@ from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.utils.validation import check_is_fitted
 
 from .fp_generators import (
+    EGFR_MOTIF_NAMES,
     FP_GENERATORS,
     FpCallable,
     FpFactory,
@@ -143,4 +144,9 @@ class SmilesToFingerprint(BaseEstimator, TransformerMixin):
             return np.asarray(names, dtype=object)
 
         check_is_fitted(self, ["n_features_"])
+        if self.fp_type == "morgan_egfr":
+            morgan_size = self.n_features_ - len(EGFR_MOTIF_NAMES)
+            morgan_names = [f"morgan_{i}" for i in range(morgan_size)]
+            motif_names = [f"egfr_{name}" for name in EGFR_MOTIF_NAMES]
+            return np.asarray(morgan_names + motif_names, dtype=object)
         return np.array([f"{self.fp_type}_{i}" for i in range(self.n_features_)], dtype=object)

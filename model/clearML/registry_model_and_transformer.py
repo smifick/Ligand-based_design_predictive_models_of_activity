@@ -17,9 +17,19 @@ from model.models.GraphEGFR.adapter import GraphEGFRAdapter
 
 
 from model.models.RGMPNN import RGMPNNRegressor
+from model.models.geognn import GeoGNNRegressor
+from model.models.geognn.torch_adapter import TorchGeoGNNRegressor
 
 
 MODEL_REGISTRY = {
+    "geognn": {
+        "model": TorchGeoGNNRegressor,
+        "default": TorchGeoGNNRegressor().get_params(),
+    },
+    "geognn_paddle": {
+        "model": GeoGNNRegressor,
+        "default": GeoGNNRegressor().get_params(),
+    },
     "rg_mpnn": {
         "model": RGMPNNRegressor,
         "default": RGMPNNRegressor().get_params(),

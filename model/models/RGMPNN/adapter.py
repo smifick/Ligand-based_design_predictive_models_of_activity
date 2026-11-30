@@ -9,6 +9,7 @@ from sklearn.utils.validation import check_is_fitted
 class RGMPNNRegressor(RegressorMixin, BaseEstimator):
     # Preserve feature dimensions and settings for older serialized estimators.
     use_stereochemistry = False
+    use_geometry = False
     cosine_scheduler = False
     cosine_start_epoch = 0
     cosine_min_lr = 0.00001
@@ -18,7 +19,7 @@ class RGMPNNRegressor(RegressorMixin, BaseEstimator):
         hidden_channels=128, dropout=0.1, random_state=67,
         device="cpu", smiles_col="std_smiles",
         cosine_scheduler=True, cosine_start_epoch=0, cosine_min_lr=0.00001,
-        use_stereochemistry=True,
+        use_geometry=False, use_stereochemistry=True,
     ):
         self.epochs = epochs
         self.batch_size = batch_size
@@ -31,6 +32,7 @@ class RGMPNNRegressor(RegressorMixin, BaseEstimator):
         self.cosine_scheduler = cosine_scheduler
         self.cosine_start_epoch = cosine_start_epoch
         self.cosine_min_lr = cosine_min_lr
+        self.use_geometry = use_geometry
         self.use_stereochemistry = use_stereochemistry
 
     def _graphs(self, X):
@@ -47,7 +49,7 @@ class RGMPNNRegressor(RegressorMixin, BaseEstimator):
             raise ValueError("RG-MPNN expects a one-dimensional sequence of SMILES")
         return [
             smiles_to_graphs(
-                value, i,
+                value, i, use_geometry=self.use_geometry,
                 use_stereochemistry=self.use_stereochemistry,
             )
             for i, value in enumerate(smiles)
@@ -116,7 +118,7 @@ class RGMPNNRegressor(RegressorMixin, BaseEstimator):
                 in_channels=atom_graph.x.shape[1], channels=self.hidden_channels,
                 out_channels=1, edge_dim=atom_graph.edge_attr.shape[1],
                 num_passing_atom=3, num_passing_pool=1, num_passing_rg=1,
-                num_passing_mol=1, dropout=self.dropout,
+                num_passing_mol=1, dropout=self.dropout, use_geometry=self.use_geometry,
             ).to(device)
             optimizer = torch.optim.Adam(model.parameters(), lr=self.learning_rate)
             scheduler = None

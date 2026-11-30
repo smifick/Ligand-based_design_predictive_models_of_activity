@@ -8,10 +8,14 @@ from sklearn.svm import SVR
 
 
 from model.models.RGMPNN import RGMPNNRegressor
+from model.models.geognn import GeoGNNRegressor
+from model.models.geognn.torch_adapter import TorchGeoGNNRegressor
 
 
 MODEL_REGISTRY = {
     "rg_mpnn": RGMPNNRegressor,
+    "geognn": TorchGeoGNNRegressor,
+    "geognn_paddle": GeoGNNRegressor,
     "catboost": CatBoostRegressor,
     "xgboost": XGBRegressor,
     "lightgbm": LGBMRegressor,

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Callable
 
-from rdkit import Chem
+from rdkit import Chem, DataStructs
 from rdkit.Chem import MACCSkeys, rdFingerprintGenerator
 
 FpCallable = Callable[[Chem.Mol], object]
@@ -15,6 +15,36 @@ MORGAN_DEFAULTS = {
     "include_chirality": False,
     "use_bond_types": True,
 }
+
+_EGFR_MOTIF_SPECS = (
+    ("anilinoquinazoline", "c1ccc2ncnc([NX3;H1]c3ccccc3)c2c1"),
+    ("anilinoquinoline", "c1ccc2nccc([NX3;H1]c3ccccc3)c2c1"),
+    ("aminopyrimidine", "c1nc([NX3;!R])ncc1"),
+    ("pyrrolo_2_3_d_pyrimidine", "c1ncnc2[nH,nX3]ccc12"),
+    ("chloro_fluoro_anilino", "[NX3;H1]c1cc(Cl)c(F)cc1"),
+    ("n_methylindole", "Cn1ccc2ccccc21"),
+    ("alpha_beta_unsaturated_amide", "[C;!R]=[C;!R]-[CX3](=[OX1])[NX3]"),
+    ("isoindolinone", "O=C1[NX3]Cc2ccccc21"),
+    ("thiazolyl_amide", "[CX3](=[OX1])[NX3;H1]c1nccs1"),
+    ("para_fluorophenol", "[OX2H]c1ccc(F)cc1"),
+    ("aromatic_ch_adjacent_to_ch_and_c", 951226070),
+    ("aromatic_ch_between_two_c", 994485099),
+    ("acyclic_carbonyl_oxygen", 1510328189),
+    ("aromatic_methyl", 422715066),
+    ("aromatic_n_adjacent_to_ch_and_c", 1100037548),
+    ("ring_ch2_between_two_ring_ch2", 2142032900),
+    ("acyclic_ch2_between_two_acyclic_ch2", 1510461303),
+    ("contains_zinc_ion", "[Zn+2]"),
+)
+EGFR_MOTIF_NAMES = tuple(name for name, _ in _EGFR_MOTIF_SPECS)
+_EGFR_MOTIF_QUERIES = tuple(
+    Chem.MolFromSmarts(query) if isinstance(query, str) else query
+    for _, query in _EGFR_MOTIF_SPECS
+)
+# Keep the appended fragment IDs independent of the configurable Morgan block.
+_EGFR_MORGAN = rdFingerprintGenerator.GetMorganGenerator(
+    radius=1, includeChirality=False, useBondTypes=True
+)
 
 RDKIT_DEFAULTS = {
     "min_path": 1,
@@ -73,6 +103,36 @@ def make_morgan(params: dict) -> FpCallable:
             rdFingerprintGenerator.GetMorganFeatureAtomInvGen()
         )
     return rdFingerprintGenerator.GetMorganGenerator(**kwargs).GetFingerprint
+
+
+def make_morgan_egfr(params: dict) -> FpCallable:
+    morgan = make_morgan(params)
+
+    def _fp(mol: Chem.Mol):
+        base = morgan(mol)
+        offset = base.GetNumBits()
+        output = DataStructs.ExplicitBitVect(offset + len(EGFR_MOTIF_NAMES))
+        output.SetBitsFromList(list(base.GetOnBits()))
+
+        info = rdFingerprintGenerator.AdditionalOutput()
+        info.AllocateBitInfoMap()
+        _EGFR_MORGAN.GetSparseCountFingerprint(mol, additionalOutput=info)
+        radius_one_ids = {
+            bit_id
+            for bit_id, atom_environments in info.GetBitInfoMap().items()
+            if any(radius == 1 for _, radius in atom_environments)
+        }
+        for index, query in enumerate(_EGFR_MOTIF_QUERIES, start=offset):
+            present = (
+                query in radius_one_ids
+                if isinstance(query, int)
+                else mol.HasSubstructMatch(query)
+            )
+            if present:
+                output.SetBit(index)
+        return output
+
+    return _fp
 
 
 def make_rdkit(params: dict) -> FpCallable:
@@ -136,6 +196,7 @@ def make_avalon(params: dict) -> FpCallable:
 _DESCRIPTOR_SPECS: dict[str, tuple[dict, FpFactory | None]] = {
     "identity": ({}, None),
     "morgan": (MORGAN_DEFAULTS, make_morgan),
+    "morgan_egfr": (MORGAN_DEFAULTS, make_morgan_egfr),
     "rdkit": (RDKIT_DEFAULTS, make_rdkit),
     "atompair": (ATOMPAIR_DEFAULTS, make_atompair),
     "torsion": (TORSION_DEFAULTS, make_torsion),

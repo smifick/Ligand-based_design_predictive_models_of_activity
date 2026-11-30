@@ -1,5 +1,6 @@
 from model.pipeline import build_pipeline
 from model.models.RGMPNN import RGMPNNRegressor
+from model.models.geognn import GeoGNNRegressor
 from model.data.loader import get_xy
 from model.evalution import calculate_metrics
 
@@ -13,7 +14,7 @@ def run_pipeline(config, train, val, test, *, on_validation=None):
 
 
     fit_params = {}
-    if isinstance(pipeline.named_steps["model"], RGMPNNRegressor):
+    if isinstance(pipeline.named_steps["model"], (RGMPNNRegressor, GeoGNNRegressor)):
         fit_params["model__validation_data"] = (X_val, y_val)
         fit_params["model__on_validation"] = on_validation
     pipeline.fit(X_train, y_train, **fit_params)

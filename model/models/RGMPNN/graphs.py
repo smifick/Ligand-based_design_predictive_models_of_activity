@@ -1,6 +1,9 @@
 """Build and batch the two graphs expected by upstream RGNN."""
+import warnings
+
 import torch
 from rdkit import Chem
+from rdkit.Chem import AllChem
 from torch_geometric.data import Batch, Data
 
 from .upstream.atom_feature import atom_feature
@@ -46,13 +49,55 @@ def add_stereo_features(mol, x, edge_index, edge_attr):
 
 class AtomGraph(Data):
     def __inc__(self, key, value, *args, **kwargs):
+        if key == "angle_index":
+            return self.edge_index.size(1)
         if key == "pool_index":
             # The two rows index different node sets.
             return value.new_tensor([[self.num_nodes], [self.num_reduced_nodes]])
         return super().__inc__(key, value, *args, **kwargs)
 
 
-def smiles_to_graphs(smiles, position, *, use_stereochemistry=False):
+def graph_geometry(mol, edge_index, edge_attr):
+    """Add bond distances and connect consecutive directed bonds by their angle."""
+    conformer_mol = Chem.AddHs(mol)
+    params = AllChem.ETKDGv3()
+    params.randomSeed = 67
+    params.useSmallRingTorsions = True
+    status = AllChem.EmbedMolecule(conformer_mol, params)
+    distances = edge_attr.new_zeros((edge_attr.size(0), 2))
+    empty_index = edge_index.new_empty((2, 0))
+    empty_angles = edge_attr.new_empty((0, 1))
+    if status < 0:
+        warnings.warn("ETKDG could not embed a molecule; its geometry is masked.", stacklevel=2)
+        return torch.cat((edge_attr, distances), dim=1), empty_index, empty_angles
+
+    coordinates = torch.as_tensor(
+        conformer_mol.GetConformer().GetPositions(), dtype=edge_attr.dtype
+    )
+    start, end = edge_index
+    vectors = coordinates[end] - coordinates[start]
+    lengths = torch.linalg.vector_norm(vectors, dim=1)
+    distances[:, 0] = lengths
+    distances[:, 1] = 1
+    incoming = [[] for _ in mol.GetAtoms()]
+    edges = edge_index.t().tolist()
+    for index, (_, target) in enumerate(edges):
+        incoming[target].append(index)
+    pairs = [
+        (previous, current)
+        for current, (center, target) in enumerate(edges)
+        for previous in incoming[center]
+        if edges[previous][0] != target
+    ]
+    if not pairs:
+        return torch.cat((edge_attr, distances), dim=1), empty_index, empty_angles
+    angle_index = torch.tensor(pairs, dtype=torch.long).t().contiguous()
+    previous, current = angle_index
+    cosines = torch.nn.functional.cosine_similarity(-vectors[previous], vectors[current])
+    return torch.cat((edge_attr, distances), dim=1), angle_index, cosines[:, None]
+
+
+def smiles_to_graphs(smiles, position, *, use_geometry=False, use_stereochemistry=False):
     if not isinstance(smiles, str) or not smiles.strip():
         raise ValueError(f"Missing SMILES at row {position}")
     mol = Chem.MolFromSmiles(smiles)
@@ -69,6 +114,10 @@ def smiles_to_graphs(smiles, position, *, use_stereochemistry=False):
         pool_index=membership[:, [1, 0]].t().contiguous(),
         num_reduced_nodes=len(groups),
     )
+    if use_geometry:
+        atoms.edge_attr, atoms.angle_index, atoms.angle_attr = graph_geometry(
+            mol, edge_index, edge_attr
+        )
     reduced = Data(
         x=rg_x_feature(groups),
         edge_index=rg_edges[:, :2].t().contiguous(),

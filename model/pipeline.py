@@ -23,9 +23,9 @@ def build_pipeline(config):
     )
 
     model_config = config["model"]
-    if model_config["name"].lower() in {"rg_mpnn", "gsrg_mpnn"}:
+    if model_config["name"].lower() in {"rg_mpnn", "gsrg_mpnn", "geognn", "gsgeognn", "geognn_paddle", "gsgeognn_paddle"}:
         if descriptor_config["name"] != "identity":
-            raise ValueError("RG-MPNN requires descriptor='identity' to receive SMILES")
+            raise ValueError(f"{model_config['name']} requires descriptor='identity' to receive SMILES")
 
     model = create_model(model_config)
 

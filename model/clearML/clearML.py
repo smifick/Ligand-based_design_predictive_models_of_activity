@@ -53,10 +53,23 @@ def log_results(task, metrics, targets, predictions):
         yaxis="Predicted pIC50",
         mode="markers",
     )
+
+    train_targets = np.asarray(targets['train']).ravel()
+    plot_size = len(targets['test'])
+    train_indices = np.arange(len(train_targets))[:plot_size]
+    if 0 < plot_size < len(train_targets):
+        shuffled_targets = pd.Series(train_targets).sample(frac=1, random_state=0)
+        target_bins = pd.cut(shuffled_targets, bins=plot_size)
+        # Take one row per occupied bin before taking a second.
+        ranks = shuffled_targets.groupby(target_bins, observed=True).cumcount()
+        train_indices = ranks.nsmallest(plot_size).index.to_numpy()
+
+    plot_train_targets = train_targets[train_indices]
+    plot_train_predictions = np.asarray(predictions['train']).ravel()[train_indices]
     logger.report_scatter2d(
         title="True vs Predicted",
         series="Training",
-        scatter=np.column_stack([targets['train'], predictions['train']]),
+        scatter=np.column_stack([plot_train_targets, plot_train_predictions]),
         iteration=0,
         xaxis="True pIC50",
         yaxis="Predicted pIC50",
@@ -84,7 +97,7 @@ def log_results(task, metrics, targets, predictions):
     logger.report_scatter2d(
         title="True vs Residuals",
         series="Training",
-        scatter=np.column_stack([targets['train'] ,targets['train'] -  predictions['train']]),
+        scatter=np.column_stack([plot_train_targets, plot_train_targets - plot_train_predictions]),
         iteration=0,
         xaxis="True pIC50",
         yaxis="Residual pIC50",

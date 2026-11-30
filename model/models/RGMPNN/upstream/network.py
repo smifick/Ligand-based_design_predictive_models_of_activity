@@ -78,7 +78,7 @@ class RGNN(torch.nn.Module):
                  num_passing_pool=2,
                  num_passing_rg=2,
                  num_passing_mol=2,
-                 dropout=0.0):
+                 dropout=0.0, use_geometry=False):
         super(RGNN, self).__init__()
 
         self.num_passing_atom = num_passing_atom
@@ -91,7 +91,12 @@ class RGNN(torch.nn.Module):
         self.lin1 = Linear(in_channels, channels)
 
         # atom-level
-        conv = GATEConv(channels, channels, edge_dim, dropout)
+        if use_geometry:
+            self.angle_messages = torch.nn.Sequential(
+                Linear(edge_dim + 1, channels), torch.nn.LeakyReLU(),
+                Linear(channels, channels),
+            )
+        conv = GATEConv(channels, channels, edge_dim + channels if use_geometry else edge_dim, dropout)
         lin = Linear(channels,channels)
         res_lin = Linear(channels,channels)
 
@@ -158,6 +163,12 @@ class RGNN(torch.nn.Module):
         # atom-level
         x = F.leaky_relu_(self.lin1(x))
         previous_x = x
+        angle_messages = getattr(self, "angle_messages", None)
+        if angle_messages is not None:
+            previous, current = data.angle_index
+            messages = angle_messages(torch.cat((edge_attr[previous], data.angle_attr), dim=1))
+            angles = scatter(messages, current, dim=0, dim_size=edge_attr.size(0), reduce="mean")
+            edge_attr = torch.cat((edge_attr, angles), dim=1)
         m = F.elu_(self.atom_convs[0](x, edge_index, edge_attr))
         m = F.dropout(m, p=self.dropout, training=self.training)
         x = (F.leaky_relu_(self.atom_lins[0](x)) + m).relu_()
