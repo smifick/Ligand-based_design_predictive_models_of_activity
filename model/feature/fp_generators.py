@@ -2,8 +2,11 @@ from __future__ import annotations
 
 from typing import Callable
 
+import numpy as np
 from rdkit import Chem, DataStructs
 from rdkit.Chem import MACCSkeys, rdFingerprintGenerator
+
+from .atp_geometry import geometry_vector
 
 FpCallable = Callable[[Chem.Mol], object]
 FpFactory = Callable[[dict], FpCallable]
@@ -77,6 +80,10 @@ AVALON_DEFAULTS = {
     "is_query": False,
     "bit_flags": 15761407,
 }
+
+ATP_GEOMETRY_DEFAULTS = {"seed": 42}
+
+MORGAN_ATP_DEFAULTS = {**MORGAN_DEFAULTS, "seed": 42}
 
 def _apply(defaults: dict, params: dict) -> dict:
     unknown = set(params) - set(defaults)
@@ -192,6 +199,31 @@ def make_avalon(params: dict) -> FpCallable:
     return _fp
 
 
+def make_atp_geometry(params: dict) -> FpCallable:
+    resolved = _apply(ATP_GEOMETRY_DEFAULTS, params)
+    seed = resolved["seed"]
+
+    def _fp(mol: Chem.Mol):
+        return geometry_vector(mol, seed=seed)
+
+    return _fp
+
+
+def make_morgan_atp(params: dict) -> FpCallable:
+    """Morgan и геометрия ATP-кармана одной строкой признаков."""
+    resolved = _apply(MORGAN_ATP_DEFAULTS, params)
+    seed = resolved.pop("seed")
+    morgan = make_morgan(resolved)
+
+    def _fp(mol: Chem.Mol):
+        bitvect = morgan(mol)
+        bits = np.zeros((bitvect.GetNumBits(),), dtype=np.float32)
+        DataStructs.ConvertToNumpyArray(bitvect, bits)
+        return np.concatenate([bits, geometry_vector(mol, seed=seed)])
+
+    return _fp
+
+
 # A None factory marks the descriptor that passes the whole input through.
 _DESCRIPTOR_SPECS: dict[str, tuple[dict, FpFactory | None]] = {
     "identity": ({}, None),
@@ -202,6 +234,8 @@ _DESCRIPTOR_SPECS: dict[str, tuple[dict, FpFactory | None]] = {
     "torsion": (TORSION_DEFAULTS, make_torsion),
     "maccs": (MACCS_DEFAULTS, make_maccs),
     "avalon": (AVALON_DEFAULTS, make_avalon),
+    "atp_geometry": (ATP_GEOMETRY_DEFAULTS, make_atp_geometry),
+    "morgan_atp": (MORGAN_ATP_DEFAULTS, make_morgan_atp),
 }
 
 FP_GENERATORS: dict[str, FpFactory] = {

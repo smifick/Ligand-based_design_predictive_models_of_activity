@@ -10,17 +10,11 @@ from rdkit import Chem, RDLogger
 from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.utils.validation import check_is_fitted
 
+from .atp_geometry import ATP_GEOMETRY_NAMES
 from .fp_generators import (
     EGFR_MOTIF_NAMES,
     FP_GENERATORS,
     FpCallable,
-    FpFactory,
-    make_atompair,
-    make_avalon,
-    make_maccs,
-    make_morgan,
-    make_rdkit,
-    make_torsion,
 )
 
 RDLogger.DisableLog("rdApp.*")
@@ -51,6 +45,8 @@ def _smiles_to_fp(
         return None
 
     fp = _resolve_fp_callable(fp_type, fp_params)(mol)
+    if isinstance(fp, np.ndarray):
+        return np.asarray(fp, dtype=np.float32)
 
     arr = np.zeros((fp.GetNumBits(),), dtype=np.uint8)
     Chem.DataStructs.ConvertToNumpyArray(fp, arr)
@@ -96,6 +92,7 @@ class SmilesToFingerprint(BaseEstimator, TransformerMixin):
         if probe is None:
             raise RuntimeError("Не удалось сгенерировать пробный фингерпринт.")
         self.n_features_ = probe.shape[0]
+        self.dtype_ = probe.dtype
         self.n_invalid_ = 0
         return self
 
@@ -107,6 +104,7 @@ class SmilesToFingerprint(BaseEstimator, TransformerMixin):
 
         smiles_list = self._extract_smiles(X)
         n_features = self.n_features_
+        dtype = getattr(self, "dtype_", np.uint8)
         fp_params = self._fp_params()
 
         if self.verbose:
@@ -124,14 +122,14 @@ class SmilesToFingerprint(BaseEstimator, TransformerMixin):
 
         if n_invalid and self.on_error == "raise":
             raise ValueError(f"{n_invalid} SMILES не удалось распарсить.")
-        out = np.zeros((len(results), n_features), dtype=np.uint8)
+        out = np.zeros((len(results), n_features), dtype=dtype)
         for i, r in enumerate(results):
             if r is None:
                 if self.on_error == "drop":
                     out[i, :] = np.nan  # помечаем строку как «удалить»
                 # 'zero' и 'drop' для невалидных оставляют нули/nan
                 continue
-            out[i, :] = r.astype(np.uint8, copy=False)
+            out[i, :] = r.astype(dtype, copy=False)
 
         return out
 
@@ -149,4 +147,10 @@ class SmilesToFingerprint(BaseEstimator, TransformerMixin):
             morgan_names = [f"morgan_{i}" for i in range(morgan_size)]
             motif_names = [f"egfr_{name}" for name in EGFR_MOTIF_NAMES]
             return np.asarray(morgan_names + motif_names, dtype=object)
+        if self.fp_type == "atp_geometry":
+            return np.asarray(ATP_GEOMETRY_NAMES, dtype=object)
+        if self.fp_type == "morgan_atp":
+            morgan_size = self.n_features_ - len(ATP_GEOMETRY_NAMES)
+            morgan_names = [f"morgan_{i}" for i in range(morgan_size)]
+            return np.asarray([*morgan_names, *ATP_GEOMETRY_NAMES], dtype=object)
         return np.array([f"{self.fp_type}_{i}" for i in range(self.n_features_)], dtype=object)
