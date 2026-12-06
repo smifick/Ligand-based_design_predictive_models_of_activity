@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from functools import partial
+from numbers import Integral
 from typing import Callable
 
 import numpy as np
@@ -7,6 +9,7 @@ from rdkit import Chem, DataStructs
 from rdkit.Chem import MACCSkeys, rdFingerprintGenerator
 
 from .atp_geometry import geometry_vector
+from .egfr_complex import COMPLEX_FIELDS
 
 FpCallable = Callable[[Chem.Mol], object]
 FpFactory = Callable[[dict], FpCallable]
@@ -84,6 +87,16 @@ AVALON_DEFAULTS = {
 ATP_GEOMETRY_DEFAULTS = {"seed": 42}
 
 MORGAN_ATP_DEFAULTS = {**MORGAN_DEFAULTS, "seed": 42}
+
+EGFR_FINGERPRINT_DEFAULTS = {
+    **MORGAN_DEFAULTS,
+    "include_3d": False,
+    "conformer_seed": 42,
+    "num_conformers": 5,
+    **{f"include_{block}": False for block in COMPLEX_FIELDS},
+    "complex_annotations_path": "",
+    "molecule_id_col": "",
+}
 
 def _apply(defaults: dict, params: dict) -> dict:
     unknown = set(params) - set(defaults)
@@ -224,11 +237,40 @@ def make_morgan_atp(params: dict) -> FpCallable:
     return _fp
 
 
+def make_egfr_fingerprint(params: dict) -> FpCallable:
+    from .egfr_fingerprint import ligand_vector
+
+    resolved = _apply(EGFR_FINGERPRINT_DEFAULTS, params)
+    if resolved["n_bits"] != 2048:
+        raise ValueError("egfr_fingerprint requires a 2048-bit Morgan block.")
+    for key in ("include_3d", *(f"include_{block}" for block in COMPLEX_FIELDS)):
+        if not isinstance(resolved[key], bool):
+            raise ValueError(f"{key} must be a boolean.")
+    for key, minimum, maximum in (
+        ("conformer_seed", 0, 2**31 - 1),
+        ("num_conformers", 1, 2**31 - 1),
+    ):
+        value = resolved[key]
+        if isinstance(value, bool) or not isinstance(value, Integral) or not minimum <= value <= maximum:
+            raise ValueError(f"{key} must be an integer between {minimum} and {maximum}.")
+    if not isinstance(resolved["molecule_id_col"], str):
+        raise ValueError("molecule_id_col must be a string.")
+
+    return partial(
+        ligand_vector,
+        morgan=make_morgan({key: resolved[key] for key in MORGAN_DEFAULTS}),
+        include_3d=resolved["include_3d"],
+        conformer_seed=int(resolved["conformer_seed"]),
+        num_conformers=int(resolved["num_conformers"]),
+    )
+
+
 # A None factory marks the descriptor that passes the whole input through.
 _DESCRIPTOR_SPECS: dict[str, tuple[dict, FpFactory | None]] = {
     "identity": ({}, None),
     "morgan": (MORGAN_DEFAULTS, make_morgan),
     "morgan_egfr": (MORGAN_DEFAULTS, make_morgan_egfr),
+    "egfr_fingerprint": (EGFR_FINGERPRINT_DEFAULTS, make_egfr_fingerprint),
     "rdkit": (RDKIT_DEFAULTS, make_rdkit),
     "atompair": (ATOMPAIR_DEFAULTS, make_atompair),
     "torsion": (TORSION_DEFAULTS, make_torsion),

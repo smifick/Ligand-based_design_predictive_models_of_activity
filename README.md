@@ -2,6 +2,157 @@
 Проектная деятельность СНО НИЯУ МИФИ
 Таблица для того, чтобы отслеживать активность: https://docs.google.com/spreadsheets/d/1qLNoeubCFvYyJ_7GTCXLU9o1kCiip3jgTxjwJ7ndlTs/edit?usp=sharing
 
+## Дескриптор `egfr_fingerprint` для pIC50
+
+В `SELECTION` файла [`script/train.py`](script/train.py) укажите следующие параметры.
+
+```python
+SELECTION = {
+    "model": "catboost",
+    "descriptor": "egfr_fingerprint",
+    "seed": 67,
+}
+```
+
+```powershell
+python script/train.py
+python -m unittest -v model.feature.test_egfr_fingerprint model.feature.test_atp_geometry
+```
+
+Обучение использует существующий столбец `split`. Параметры модели и дескриптора
+можно менять в секциях `Model` и `Descriptor` задачи ClearML. Например, для 3D
+задайте `include_3d = true`, `conformer_seed = 42` и `num_conformers = 5`
+в секции `Descriptor`.
+
+| Блок | Столбцы | Настройка |
+| --- | ---: | --- |
+| 2D | 2 367 | Всегда включён |
+| Геометрия конформеров | +44 | `include_3d` |
+| Внешняя блокировка | +22 | `include_external_blocking` |
+| Носитель | +15 | `include_carrier` |
+| Киназный комплекс | +40 | `include_kinase_complex` |
+
+Размеры с 3D и с 3D плюс киназный комплекс составляют 2 411 и 2 451.
+Порядок столбцов соответствует таблице. Имена возвращает
+`pipeline.named_steps["descriptor"].get_feature_names_out()`.
+
+### Расчёт по SMILES
+
+- Первые 2 048 бит совпадают с базовым `morgan` при одинаковых `radius`, `use_features`,
+  `include_chirality` и `use_bond_types`. Параметр `n_bits` равен 2 048.
+  Следующие 252 бита соответствуют отдельной парной фабрике Gobbi.
+  `model.feature.egfr_fingerprint.pharm2d_bit_descriptions()` возвращает словарь
+  от индекса `i` к описанию RDKit для столбца `egfr_pharm2d_i` (индекс во всём векторе
+  равен `2048 + i`). Границы семи интервалов доступны через `PHARM2D_FACTORY.GetBins()`.
+  [Gobbi_Pharm2D](https://github.com/rdkit/rdkit/blob/master/rdkit/Chem/Pharm2D/Gobbi_Pharm2D.py) ·
+  [SigFactory](https://rdkit.org/docs/source/rdkit.Chem.Pharm2D.SigFactory.html)
+- За Pharm2D следуют восемь счётчиков Gobbi по уникальным наборам атомов внутри семейства,
+  12 свойств RDKit, пять SMARTS-флагов и 42 столбца парной топологии.
+  SMARTS для акриламида включает ациклические α,β-ненасыщенные амиды,
+  включая замещённые. Шаблон сульфонилфторида требует связи серы с углеродом.
+- Якорями служат все уникальные атомы из семейств `Donor` и `Acceptor` в RDKit
+  `BaseFeatures.fdef`. Гидрофобные фрагменты берутся из `Hydrophobe` и
+  `LumpedHydrophobe`. Ионизируемые группы берутся из `PosIonizable` и `NegIonizable`,
+  с добавлением остальных атомов с формальным зарядом. Пара двух якорей неупорядочена
+  и требует двух разных атомов. Ароматическое кольцо может содержать якорь.
+- Графовое расстояние между группами равно минимуму по парам их атомов. Общий атом
+  даёт ноль. При равных кратчайших путях берётся путь с наименьшим числом связей,
+  совпавших с `Lipinski.RotatableBondSmarts`. Атомы разных несвязанных фрагментов
+  не образуют пары. Реакционные точки закреплены за β-углеродом акриламида и серой
+  сульфонилфторида.
+- 3D использует ETKDGv3 с явными водородами, `conformer_seed` (42) и
+  `num_conformers` (5). Расстояния и углы агрегируются по всем подходящим парам
+  во всех полученных конформерах. Центры групп и колец являются средними координатами
+  их атомов. Угол с нормалью кольца лежит в диапазоне 0–90°. Для акриламида ось
+  направлена от α- к β-углероду, для сульфонилфторида от S к F. Эти углы лежат
+  в диапазоне 0–180°. SASA в Å² суммируется по атомам совпадения с учётом
+  экранирования остальными атомами и явными H. FreeSASA получает ван-дер-ваальсовы
+  радиусы RDKit. Последние три числа являются медианами массовых моментов инерции
+  (Да·Å²). Неудачное встраивание и SMILES из нескольких несвязанных фрагментов
+  дают 44 значения `NaN`. [RDKit FreeSASA](https://www.rdkit.org/docs/source/rdkit.Chem.rdFreeSASA.html)
+- Вычисленное отсутствие даёт 0, пустая статистика или неизвестная геометрия даёт
+  `NaN`. CatBoost использует `nan_mode: Min` без импутации. Для невалидного
+  SMILES режим `on_error` задаёт исключение (`raise`), нулевую строку (`zero`)
+  или строку из `NaN` (`drop`).
+
+### Импорт аннотаций комплекса
+
+`complex_annotations_path` указывает на UTF-8 JSON. Его ключи `molecules` должны
+совпадать со строками из `molecule_id_col`, например `inchi_key` из датасета.
+При пустом `molecule_id_col` ключом служит канонический изомерический SMILES RDKit.
+Поддерживается одна запись на молекулу и один набор условий или одна поза на блок.
+Для каждого числового значения укажите происхождение в `sources` с версией
+инструмента или ссылкой на исходный расчёт. Пропущенный ключ, отсутствующая запись
+и `null` дают `NaN`. После `fit` импортированные числовые данные сохраняются
+в joblib вместе с пайплайном.
+
+Ниже приведены синтетические значения, иллюстрирующие формат.
+
+```json
+{
+  "schema_version": 1,
+  "molecules": {
+    "example-id": {
+      "external_blocking": {
+        "values": {"contacts_hbond": 2},
+        "sources": {"contacts_hbond": "synthetic contact annotation"}
+      },
+      "carrier": {
+        "carrier_id": "example-carrier-id",
+        "values": {"buried_area_molecule_a2": 54.2},
+        "sources": {"buried_area_molecule_a2": "synthetic interface annotation"}
+      },
+      "kinase_complex": {
+        "structure": {
+          "id": "example-structure",
+          "chain": "A",
+          "numbering": "mmCIF auth_seq_id, with insertion codes",
+          "regions": {
+            "met793_hinge": ["791", "792", "793"],
+            "hydrophobic_pocket": ["788", "790"],
+            "cys797_region": ["796", "797"],
+            "allosteric_pocket": ["854", "855"]
+          },
+          "landmarks": {"Met793": "793", "Cys797": "797", "Lys745": "745", "Asp855": "855"}
+        },
+        "values": {"met793_distance_a": 2.9},
+        "sources": {"met793_distance_a": "synthetic pose measurement"}
+      },
+      "capture_target": 0.25
+    }
+  }
+}
+```
+
+Полные имена в `values` перечислены в
+[`COMPLEX_FIELDS`](model/feature/egfr_complex.py). Внешние и носительские счётчики
+используют префикс `contacts_` и восемь суффиксов `hbond`, `ionic`, `hydrophobic`,
+`aromatic`, `cation_pi`, `vdw`, `water_mediated`, `steric_clash`.
+Киназные счётчики используют те же суффиксы с префиксом соответствующей области.
+Для `contacts_domain_i`–`contacts_domain_iv` и двух счётчиков водородных связей
+используйте аннотацию остатков и атомов цепи EGFR в нумерации структуры.
+
+Переносите рассчитанные типы контактов из Arpeggio или из аннотации конкретной позы.
+Для моста через воду используйте отдельный расчёт, связывающий обе стороны через
+конкретную воду. Для `buried_area_molecule_a2` и `buried_area_partner_a2` берите
+соответствующие площади сторон из PDBePISA или другого расчёта BSA.
+В блоке носителя сторона `molecule` является носителем, а `partner` — EGFR.
+`shape_complementarity` берётся из расчёта согласованности формы, например Sc
+для подходящего интерфейса. [Arpeggio](https://github.com/PDBeurope/arpeggio) ·
+[PDBePISA](https://www.ebi.ac.uk/pdbe/pisa/) · [CCP4 Sc](https://www.ccp4.ac.uk/html/sc.html)
+
+`target_egfr` и `target_signaling_protein` принимают 0 или 1. Поля
+`binding_site_overlap` и `active_state_interference` принимают 0 или 1 по
+структурной аннотации, а `binding_site_accessibility_change_a2` хранит разность
+SASA участка в Å² (активное состояние минус неактивное). Для киназного комплекса
+укажите ID и цепь фактической структуры, соответствие ориентиров и четыре списка
+остатков в её нумерации. Геометрия контактов хранится в Å и градусах,
+`hydrophobic_pocket_occupancy` является долей заполнения от 0 до 1,
+`hydrophobic_pocket_buried_area_a2` хранит площадь в Å². В происхождении этих
+полей укажите пару атомов для расстояния, вершину и векторы для угла,
+метод определения объёма кармана или расчёта BSA. `capture_target` остаётся
+отдельной меткой для захвата молекулы и отсутствует среди признаков pIC50.
+
 ## Inference в ClearML
 
 ```powershell

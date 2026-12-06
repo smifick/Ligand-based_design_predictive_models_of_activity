@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from functools import partial
 from typing import Optional, Sequence
 
 import numpy as np
@@ -11,6 +12,7 @@ from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.utils.validation import check_is_fitted
 
 from .atp_geometry import ATP_GEOMETRY_NAMES
+from .egfr_complex import COMPLEX_FIELDS, load_annotations
 from .fp_generators import (
     EGFR_MOTIF_NAMES,
     FP_GENERATORS,
@@ -36,6 +38,8 @@ def _smiles_to_fp(
     smiles: str,
     fp_type: str,
     fp_params: dict,
+    *,
+    fp_callable: FpCallable | None = None,
 ) -> Optional[np.ndarray]:
     if not isinstance(smiles, str) or not smiles:
         return None
@@ -44,7 +48,8 @@ def _smiles_to_fp(
     if mol is None:
         return None
 
-    fp = _resolve_fp_callable(fp_type, fp_params)(mol)
+    generate = fp_callable or _resolve_fp_callable(fp_type, fp_params)
+    fp = generate(mol)
     if isinstance(fp, np.ndarray):
         return np.asarray(fp, dtype=np.float32)
 
@@ -88,6 +93,23 @@ class SmilesToFingerprint(BaseEstimator, TransformerMixin):
             self.input_features_ = getattr(X, "columns", None)
             return self
 
+        if self.fp_type == "egfr_fingerprint":
+            from .egfr_fingerprint import feature_names
+
+            params = self._fp_params()
+            _resolve_fp_callable(self.fp_type, params)
+            self.egfr_blocks_ = tuple(
+                block for block in COMPLEX_FIELDS if params.get(f"include_{block}", False)
+            )
+            self.egfr_names_ = feature_names(params.get("include_3d", False), self.egfr_blocks_)
+            self.egfr_annotations_ = load_annotations(
+                params.get("complex_annotations_path"), self.egfr_blocks_,
+            )
+            self.n_features_ = len(self.egfr_names_)
+            self.dtype_ = np.dtype(np.float32)
+            self.n_invalid_ = 0
+            return self
+
         probe = _smiles_to_fp("C", self.fp_type, self._fp_params())
         if probe is None:
             raise RuntimeError("Не удалось сгенерировать пробный фингерпринт.")
@@ -110,10 +132,11 @@ class SmilesToFingerprint(BaseEstimator, TransformerMixin):
         if self.verbose:
             logger.info("Генерация %s FP для %d молекул...", self.fp_type, len(smiles_list))
 
-        results = Parallel(n_jobs=self.n_jobs, backend="threading")(
-            delayed(_smiles_to_fp)(s, self.fp_type, fp_params)
-            for s in smiles_list
-        )
+        if self.fp_type == "egfr_fingerprint":
+            jobs = self._egfr_jobs(X, smiles_list, fp_params)
+        else:
+            jobs = (delayed(_smiles_to_fp)(s, self.fp_type, fp_params) for s in smiles_list)
+        results = Parallel(n_jobs=self.n_jobs, backend="threading")(jobs)
 
         n_invalid = sum(r is None for r in results)
         self.n_invalid_ = n_invalid
@@ -133,6 +156,34 @@ class SmilesToFingerprint(BaseEstimator, TransformerMixin):
 
         return out
 
+    def _egfr_jobs(self, X, smiles_list, params):
+        ligand = _resolve_fp_callable(self.fp_type, params)
+        if not self.egfr_blocks_:
+            return (
+                delayed(_smiles_to_fp)(smiles, self.fp_type, params, fp_callable=ligand)
+                for smiles in smiles_list
+            )
+        id_col = params.get("molecule_id_col")
+        ids = [None] * len(smiles_list)
+        if id_col and id_col in getattr(X, "columns", ()):
+            ids = X[id_col].tolist()
+        missing = np.full(sum(len(COMPLEX_FIELDS[block]) for block in self.egfr_blocks_), np.nan)
+
+        def with_complex(mol, molecule_id):
+            if not id_col:
+                molecule_id = Chem.MolToSmiles(mol, canonical=True, isomericSmiles=True)
+            annotation = self.egfr_annotations_.get(molecule_id) if isinstance(molecule_id, str) else None
+            ligand_features = ligand(mol)
+            complex_features = missing if annotation is None else np.concatenate(annotation)
+            return np.concatenate((ligand_features, complex_features), dtype=np.float32)
+
+        return (
+            delayed(_smiles_to_fp)(
+                smiles, self.fp_type, params, fp_callable=partial(with_complex, molecule_id=molecule_id),
+            )
+            for smiles, molecule_id in zip(smiles_list, ids)
+        )
+
     def get_feature_names_out(self, input_features=None) -> np.ndarray:
         if self.fp_type == "identity":
             check_is_fitted(self, ["input_features_"])
@@ -142,6 +193,8 @@ class SmilesToFingerprint(BaseEstimator, TransformerMixin):
             return np.asarray(names, dtype=object)
 
         check_is_fitted(self, ["n_features_"])
+        if self.fp_type == "egfr_fingerprint":
+            return np.asarray(self.egfr_names_, dtype=object)
         if self.fp_type == "morgan_egfr":
             morgan_size = self.n_features_ - len(EGFR_MOTIF_NAMES)
             morgan_names = [f"morgan_{i}" for i in range(morgan_size)]

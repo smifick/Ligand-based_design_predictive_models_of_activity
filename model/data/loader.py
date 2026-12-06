@@ -22,3 +22,16 @@ def get_xy(data, feature_columns=FEATURE_COLUMNS):
     y = data[TARGET_COLUMN].to_numpy()
 
     return x, y
+
+
+def get_pipeline_xy(pipeline, data):
+    """Keep EGFR molecule IDs available to the descriptor when present."""
+    descriptor = getattr(pipeline, "named_steps", {}).get("descriptor")
+    if getattr(descriptor, "fp_type", None) != "egfr_fingerprint":
+        return get_xy(data)
+
+    feature_columns = [descriptor.smiles_col]
+    id_col = (descriptor.fp_params or {}).get("molecule_id_col")
+    if id_col and id_col in data.columns and id_col not in feature_columns:
+        feature_columns.append(id_col)
+    return get_xy(data, feature_columns=feature_columns)

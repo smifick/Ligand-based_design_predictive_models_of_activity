@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable
 
@@ -187,7 +188,7 @@ def report_to_clearml(task: Any, metrics: dict, files: tuple[Path, Path]) -> Non
 def main(argv: list[str] | None = None) -> dict:
     args = parse_args(argv)
     from clearml import Task
-    from model.data.loader import get_xy
+    from model.data.loader import get_pipeline_xy
     from model.evalution import calculate_metrics
 
     task = Task.init(
@@ -210,7 +211,9 @@ def main(argv: list[str] | None = None) -> dict:
         }, name="Inference")
         pipeline = obtain_pipeline(args.model_id, task)
         subsets = load_splits(args)
-        metrics, rows = evaluate_pipeline(pipeline, subsets, get_xy, calculate_metrics)
+        metrics, rows = evaluate_pipeline(
+            pipeline, subsets, partial(get_pipeline_xy, pipeline), calculate_metrics,
+        )
         rows.insert(0, "std_smiles", rows.pop("std_smiles"))
         rows.insert(1, "clearml_model_id", args.model_id)
         files = save_results(metrics, rows, args.output_dir)

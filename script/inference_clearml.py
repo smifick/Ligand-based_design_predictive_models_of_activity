@@ -26,7 +26,7 @@ sys.path.insert(0, str(PROJECT_ROOT))
 from clearml import InputModel, StorageManager, Task
 from model.clearML.clearML import log_results
 from model.data import load_data
-from model.data.loader import get_xy
+from model.data.loader import get_pipeline_xy
 from model.evalution import calculate_metrics
 
 PROJECT_NAME = "Ligand-Activity"
@@ -80,7 +80,7 @@ def predict_splits(pipeline, datasets):
     for split, frame in datasets.items():
         if frame.empty:
             raise ValueError(f"Выборка {split!r} пуста — метрики не рассчитываются.")
-        X, y = get_xy(frame)
+        X, y = get_pipeline_xy(pipeline, frame)
         y_true = np.asarray(y, dtype=float).reshape(-1)
         y_pred = np.asarray(pipeline.predict(X), dtype=float)
         if y_pred.shape not in {(len(frame),), (len(frame), 1)}:

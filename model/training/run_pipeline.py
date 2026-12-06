@@ -1,16 +1,16 @@
 from model.pipeline import build_pipeline
 from model.models.RGMPNN import RGMPNNRegressor
 from model.models.geognn import GeoGNNRegressor
-from model.data.loader import get_xy
+from model.data.loader import get_pipeline_xy
 from model.evalution import calculate_metrics
 
 
 def run_pipeline(config, train, val, test, *, on_validation=None):
     pipeline = build_pipeline(config)
 
-    X_train, y_train = get_xy(train)
-    X_val, y_val = get_xy(val)
-    X_test, y_test = get_xy(test)
+    X_train, y_train = get_pipeline_xy(pipeline, train)
+    X_val, y_val = get_pipeline_xy(pipeline, val)
+    X_test, y_test = get_pipeline_xy(pipeline, test)
 
 
     fit_params = {}
