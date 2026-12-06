@@ -31,8 +31,13 @@ def init_experiment(
     return task, selection, overrides
 
 
-def log_results(task, metrics, targets, predictions):
+def log_results(task, metrics, targets, predictions, *, row_results=None):
     logger = task.get_logger()
+
+    if row_results is not None:
+        masks = {split: table["evaluated"].to_numpy() for split, table in row_results.items()}
+        targets = {split: targets[split][mask] for split, mask in masks.items()}
+        predictions = {split: predictions[split][mask] for split, mask in masks.items()}
 
     #Просто графики рассеяния
     logger.report_scatter2d(
@@ -105,37 +110,27 @@ def log_results(task, metrics, targets, predictions):
     )
     #Динамика метрик по сплитам
 
-    logger.report_histogram(
-        title="Metrics",
-        series="Validation",
-        values = list(metrics['val'].values()) ,
-        xlabels = list(metrics['val'].keys()),
-        mode="group"
-    )
-    logger.report_histogram(
-        title="Metrics",
-        series="Test",
-        values = list(metrics['test'].values()),
-        xlabels= list(metrics['test'].keys()),
-        mode="group"
-    )
-    logger.report_histogram(
-        title="Metrics",
-        series="Training",
-        values = list(metrics['train'].values()),
-        xlabels=list(metrics['train'].keys()),
-        mode="group"
-    )
+    for split, series in (("val", "Validation"), ("test", "Test"), ("train", "Training")):
+        split_metrics = metrics[split]
+        if row_results is not None:
+            split_metrics = {name: value for name, value in split_metrics.items() if np.isfinite(value)}
+        if split_metrics:
+            logger.report_histogram(
+                title="Metrics", series=series, values=list(split_metrics.values()),
+                xlabels=list(split_metrics), mode="group",
+            )
 
     for split, split_metrics in metrics.items():
         for name, value in split_metrics.items():
+            if row_results is not None and not np.isfinite(value):
+                continue
             logger.report_single_value(
                 name=f"{split}_{name}",
                 value=float(value),
             )
 
     for split in predictions:
-        predictions_df = pd.DataFrame({
+        predictions_df = row_results[split] if row_results is not None else pd.DataFrame({
             "pIC50": np.asarray(targets[split]).ravel(),
             "predicted_pIC50": np.asarray(predictions[split]).ravel(),
         })

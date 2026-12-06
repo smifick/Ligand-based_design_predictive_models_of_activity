@@ -10,9 +10,11 @@ from sklearn.svm import SVR
 from model.models.RGMPNN import RGMPNNRegressor
 from model.models.geognn import GeoGNNRegressor
 from model.models.geognn.torch_adapter import TorchGeoGNNRegressor
+from model.models.geometric_pair_gnn import GeometricPairGNNRegressor
 
 
 MODEL_REGISTRY = {
+    "geometric_pair_gnn": GeometricPairGNNRegressor,
     "rg_mpnn": RGMPNNRegressor,
     "geognn": TorchGeoGNNRegressor,
     "geognn_paddle": GeoGNNRegressor,

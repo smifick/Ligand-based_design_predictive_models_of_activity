@@ -28,6 +28,8 @@ from model.clearML.clearML import log_results
 from model.data import load_data
 from model.data.loader import get_xy
 from model.evalution import calculate_metrics
+from model.models.geometric_pair_gnn import GeometricPairGNNRegressor
+from model.models.geometric_pair_gnn.evaluation import evaluate_splits
 
 PROJECT_NAME = "Ligand-Activity"
 TASK_NAME = "катбуст инференс"
@@ -172,13 +174,21 @@ def main():
         print(f"Train: {train.shape}, Validation: {val.shape}, Test: {test.shape}")
 
         datasets = {"train": train, "val": val, "test": test}
-        predictions, targets = predict_splits(pipeline, datasets)
-        metrics = calculate_metrics(targets, predictions)
-        log_results(task, metrics, targets, predictions)
+        row_results = None
+        if isinstance(getattr(pipeline, "named_steps", {}).get("model"), GeometricPairGNNRegressor):
+            metrics, predictions, targets, row_results = evaluate_splits(pipeline, datasets)
+        else:
+            predictions, targets = predict_splits(pipeline, datasets)
+            metrics = calculate_metrics(targets, predictions)
+        log_results(task, metrics, targets, predictions, row_results=row_results)
         prediction_table = (
             build_prediction_table(datasets, targets, predictions, resolved_model_id)
             if settings["save_predictions"] else None
         )
+        if prediction_table is not None and row_results is not None:
+            audit = pd.concat(row_results.values(), ignore_index=True)
+            for column in ("row_id", "preparation_error", "error_detail", "valid_target", "evaluated"):
+                prediction_table[column] = audit[column]
         upload_reports(task, metrics, prediction_table, settings)
 
         print(f"ClearML Input Model ID: {resolved_model_id}")

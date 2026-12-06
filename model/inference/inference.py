@@ -110,6 +110,23 @@ def evaluate_pipeline(
     calculate_metrics: Callable,
 ) -> tuple[dict[str, Any], pd.DataFrame]:
     """Use the same get_xy and calculate_metrics as model.training.run_pipeline."""
+    from model.models.geometric_pair_gnn import GeometricPairGNNRegressor
+    from model.models.geometric_pair_gnn.evaluation import evaluate_splits
+
+    if isinstance(getattr(pipeline, "named_steps", {}).get("model"), GeometricPairGNNRegressor):
+        metrics, _, _, audit = evaluate_splits(pipeline, subsets)
+        frames = []
+        for split, table in audit.items():
+            out = subsets[split].reset_index(drop=True).copy()
+            out["eval_split"] = split
+            out["source_row_index"] = table["row_id"]
+            out["y_true"] = table["pIC50"]
+            out["y_pred"] = table["predicted_pIC50"]
+            for column in ("preparation_error", "error_detail", "valid_target", "evaluated"):
+                out[column] = table[column]
+            frames.append(out)
+        return metrics, pd.concat(frames, ignore_index=True)
+
     targets: dict[str, np.ndarray] = {}
     predictions: dict[str, np.ndarray] = {}
     frames = []

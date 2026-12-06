@@ -2,6 +2,31 @@
 Проектная деятельность СНО НИЯУ МИФИ
 Таблица для того, чтобы отслеживать активность: https://docs.google.com/spreadsheets/d/1qLNoeubCFvYyJ_7GTCXLU9o1kCiip3jgTxjwJ7ndlTs/edit?usp=sharing
 
+## Geometric Pair GNN
+
+В лаунчере ClearML выберите `geometric_pair_gnn` и дескриптор `identity`.
+Модель обучается на `std_smiles` и `pIC50` из существующих разбиений EGFR.
+Команда короткого локального прогона из корня проекта использует окружение с `requirements.txt`.
+
+```powershell
+python script/train_geometric_pair_gnn.py --smoke --epochs 2 --seed 67 --out artifacts/geometric_pair_gnn_smoke
+```
+
+Для обучения на полном наборе запустите команду без `--smoke` и укажите новый
+каталог для результатов. `predictions.csv` содержит исходный индекс строки
+датасета, ChEMBL ID, фактическое и предсказанное pIC50 и статус оценки.
+`metrics.json` содержит метрики и идентификаторы исключений. В коротком
+прогоне строки вне выборки перечислены в `not_sampled.csv`. В `model.joblib`
+сохраняется обученный пайплайн.
+
+По умолчанию `ReduceLROnPlateau` отслеживает MAE на validation и уменьшает
+learning rate вдвое при плато. В ClearML доступны параметры `lr_plateau_patience`
+(8), `lr_plateau_min_delta` (0,002 pIC50), `lr_plateau_factor` (0,5) и
+`lr_plateau_min_lr` (0,00001). Значение `None` для `lr_plateau_patience`
+отключает scheduler. График `Learning rate` в ClearML показывает LR, с которым
+Adam обучался на каждой эпохе. Локальный прогон сохраняет эту историю в
+`metrics.json`.
+
 ## Inference в ClearML
 
 ```powershell

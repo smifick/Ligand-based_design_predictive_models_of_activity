@@ -259,7 +259,7 @@ def main() -> None:
     with left:
         model = st.selectbox("Модель", models, key="selected_model")
     with right:
-        model_descriptors = ["identity"] if model == "rg_mpnn" else descriptors
+        model_descriptors = ["identity"] if model in {"rg_mpnn", "geometric_pair_gnn"} else descriptors
         descriptor = st.selectbox("Дескриптор", model_descriptors, key="selected_descriptor")
 
     model_defaults = default_model_params(model)

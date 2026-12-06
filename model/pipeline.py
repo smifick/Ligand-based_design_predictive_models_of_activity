@@ -6,6 +6,7 @@ from model.feature import SmilesToFingerprint
 
 
 _DESCRIPTOR_RUNTIME = ("smiles_col", "n_jobs", "on_error", "verbose")
+SMILES_MODELS = {"rg_mpnn", "geognn", "geognn_paddle", "geometric_pair_gnn"}
 
 
 def build_pipeline(config):
@@ -23,7 +24,7 @@ def build_pipeline(config):
     )
 
     model_config = config["model"]
-    if model_config["name"].lower() in {"rg_mpnn", "gsrg_mpnn", "geognn", "gsgeognn", "geognn_paddle", "gsgeognn_paddle"}:
+    if model_config["name"].lower().removeprefix("gs") in SMILES_MODELS:
         if descriptor_config["name"] != "identity":
             raise ValueError(f"{model_config['name']} requires descriptor='identity' to receive SMILES")
 

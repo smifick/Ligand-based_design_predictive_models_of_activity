@@ -19,9 +19,14 @@ from model.models.GraphEGFR.adapter import GraphEGFRAdapter
 from model.models.RGMPNN import RGMPNNRegressor
 from model.models.geognn import GeoGNNRegressor
 from model.models.geognn.torch_adapter import TorchGeoGNNRegressor
+from model.models.geometric_pair_gnn import GeometricPairGNNRegressor
 
 
 MODEL_REGISTRY = {
+    "geometric_pair_gnn": {
+        "model": GeometricPairGNNRegressor,
+        "default": GeometricPairGNNRegressor().get_params(),
+    },
     "geognn": {
         "model": TorchGeoGNNRegressor,
         "default": TorchGeoGNNRegressor().get_params(),
